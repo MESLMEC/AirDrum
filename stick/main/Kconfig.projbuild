@@ -1,0 +1,8 @@
+menu "Stick Config"
+
+    config IS_RIGHT_STICK
+        bool "Is this for right stick?"
+        default y
+
+endmenu
+

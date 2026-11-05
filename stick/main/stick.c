@@ -3,7 +3,7 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <math.h>
+#include <sdkconfig.h>
 
 #define I2C_SDA_GPIO 8
 #define I2C_SCL_GPIO 9
@@ -77,21 +77,16 @@ typedef enum {
 
 typedef enum { HIT_IDLE = 0, DOWN_SWING } HIT_STATUS;
 
-typedef enum { LEFT_DRUM = 0, RIGHT_DRUM } SELECTED_DRUM;
-
 void app_main() {
   esp_i2c_master_init();
   mpu6050_init();
 
   HIT_STATUS hit_status = HIT_IDLE;
   ROTATION_STATUS rotation_status = ROTATION_IDLE;
-  SELECTED_DRUM selected_dum = LEFT_DRUM;
   int64_t last_time = esp_timer_get_time();
 
   int16_t ax, ay, az, gx, gy, gz;
   float rotation_offset = 0.0f;
-
-  char *drum_names[] = {"kick", "snare"};
 
   // LOGIC:
   // the z angle offset value resets on each hit. so even if the drift will
@@ -105,6 +100,7 @@ void app_main() {
   while (1) {
     int64_t now = esp_timer_get_time();
     float dt = (float)(now - last_time) / 1000000.0f;
+    int side = 0;
     last_time = now;
 
     if (mpu6050_read_raw(&ax, &ay, &az, &gx, &gy, &gz) == ESP_OK) {
@@ -132,18 +128,14 @@ void app_main() {
 
       case DOWN_SWING:
         if (gx < 200) {
-          if (fabsf(rotation_offset) > 20.0f) {
-            // change in drum selection.
-            if (rotation_offset < 0) {
-              selected_dum = LEFT_DRUM;
-            } else {
-              selected_dum = RIGHT_DRUM;
-            }
-          }
+          if (rotation_offset > 20.f)
+            side = 1; // swung right
+          else if (rotation_offset < -20.f)
+            side = 0; // swung left
+          ESP_LOGI("E", "%d", (CONFIG_IS_RIGHT_STICK ? 2 : 0) + side);
+
           rotation_status = ROTATION_IDLE;
           rotation_offset = 0.0f;
-
-          ESP_LOGI("EVENT", "Hit on Drum: %s", drum_names[selected_dum]);
           hit_status = HIT_IDLE;
         }
         break;
