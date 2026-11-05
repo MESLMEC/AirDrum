@@ -1,0 +1,2 @@
+# Common defaults for all targets.
+CONFIG_IDF_TARGET="esp32c3"
