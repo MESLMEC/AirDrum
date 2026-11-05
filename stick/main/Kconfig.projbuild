@@ -1,8 +1,58 @@
-menu "Stick Config"
+menu "Airdrum Configuration"
 
     config IS_RIGHT_STICK
-        bool "Is this for right stick?"
-        default y
+        bool "This stick is the right-hand stick"
+        default n
+
+    menu "Hit detection"
+        config HIT_START_GX
+            int "Downswing start threshold (raw gx)"
+            default 3600
+            range 500 32000
+
+        config HIT_END_GX
+            int "Hit trigger threshold (raw gx)"
+            default 200
+            range 0 5000
+    endmenu
+
+    menu "Drum selection"
+        config ROTATION_TRIGGER_GZ
+            int "Rotation start threshold (raw gz)"
+            default 700
+            range 100 32000
+
+        config GYRO_DEADBAND_GZ
+            int "Gyro noise deadband (raw gz)"
+            default 20
+            range 0 500
+
+        config SIDE_THRESHOLD_DEG
+            int "Minimum rotation to switch drum (degrees)"
+            default 20
+            range 1 90
+    endmenu
+
+    menu "Hardware"
+        config I2C_SDA_GPIO
+            int "I2C SDA GPIO (-1 = not configured)"
+            range -1 48
+            default -1
+
+        config I2C_SCL_GPIO
+            int "I2C SCL GPIO (-1 = not configured)"
+            range -1 48
+            default -1
+
+        config MPU6050_ADDR
+            hex "MPU6050 I2C address (0x68, or 0x69 if AD0 is high)"
+            default 0x68
+
+        config LOOP_PERIOD_MS
+            int "Sampling loop delay (ms)"
+            default 10
+            range 1 100
+    endmenu
 
 endmenu
 

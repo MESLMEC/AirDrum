@@ -5,11 +5,19 @@
 #include <freertos/task.h>
 #include <sdkconfig.h>
 
-#define I2C_SDA_GPIO 8
-#define I2C_SCL_GPIO 9
-#define I2C_FREQ_HZ 400000
+#if (CONFIG_I2C_SDA_GPIO < 0) || (CONFIG_I2C_SCL_GPIO < 0)
+#error                                                                         \
+    "Configuration error: the I2C pin assignment (CONFIG_I2C_SDA_GPIO and CONFIG_I2C_SCL_GPIO) has not been defined for the selected target. Please specify these values in sdkconfig.defaults.<target> to make the assignment permanent, or in menuconfig for a temporary configuration."
+#endif
 
-#define MPU6050_ADDR 0x68
+#ifdef CONFIG_IS_RIGHT_STICK
+#define STICK_BASE 2
+#else
+#define STICK_BASE 0
+#endif
+
+#define I2C_FREQ_HZ 400'000
+
 #define MPU6050_PWR_CFG_REG 0x6b
 #define MPU6050_GYRO_CFG_REG 0x1b
 // #define MPU6050_AXEL_CFG_REG 0x1c
@@ -20,8 +28,8 @@ i2c_master_dev_handle_t dev_handle;
 void esp_i2c_master_init(void) {
   i2c_master_bus_config_t bus_config = {
       .i2c_port = I2C_NUM_0,
-      .sda_io_num = I2C_SDA_GPIO,
-      .scl_io_num = I2C_SCL_GPIO,
+      .sda_io_num = CONFIG_I2C_SDA_GPIO,
+      .scl_io_num = CONFIG_I2C_SCL_GPIO,
       .clk_source = I2C_CLK_SRC_DEFAULT,
       .glitch_ignore_cnt = 7,
       .flags.enable_internal_pullup = true,
@@ -31,7 +39,7 @@ void esp_i2c_master_init(void) {
 
   i2c_device_config_t dev_cfg = {
       .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-      .device_address = MPU6050_ADDR,
+      .device_address = CONFIG_MPU6050_ADDR,
       .scl_speed_hz = I2C_FREQ_HZ,
   };
   ESP_ERROR_CHECK(i2c_master_bus_add_device(bus_handle, &dev_cfg, &dev_handle));
@@ -87,6 +95,7 @@ void app_main() {
 
   int16_t ax, ay, az, gx, gy, gz;
   float rotation_offset = 0.0f;
+  int side = 0;
 
   // LOGIC:
   // the z angle offset value resets on each hit. so even if the drift will
@@ -100,20 +109,19 @@ void app_main() {
   while (1) {
     int64_t now = esp_timer_get_time();
     float dt = (float)(now - last_time) / 1000000.0f;
-    int side = 0;
     last_time = now;
 
     if (mpu6050_read_raw(&ax, &ay, &az, &gx, &gy, &gz) == ESP_OK) {
 
       switch (rotation_status) {
       case ROTATION_IDLE:
-        if (abs(gz) > 700) {
+        if (abs(gz) > CONFIG_ROTATION_TRIGGER_GZ) {
           rotation_status = ROTATING;
         }
         break;
 
       case ROTATING:
-        if (abs(gz) > 20) {
+        if (abs(gz) > CONFIG_GYRO_DEADBAND_GZ) {
           rotation_offset += ((float)gz / 16.4f * dt);
         }
         break;
@@ -121,18 +129,18 @@ void app_main() {
 
       switch (hit_status) {
       case HIT_IDLE:
-        if (gx > 3600) {
+        if (gx > CONFIG_HIT_START_GX) {
           hit_status = DOWN_SWING;
         }
         break;
 
       case DOWN_SWING:
-        if (gx < 200) {
-          if (rotation_offset > 20.f)
+        if (gx < CONFIG_HIT_END_GX) {
+          if (rotation_offset > (float)CONFIG_SIDE_THRESHOLD_DEG)
             side = 1; // swung right
-          else if (rotation_offset < -20.f)
+          else if (rotation_offset < -(float)CONFIG_SIDE_THRESHOLD_DEG)
             side = 0; // swung left
-          ESP_LOGI("E", "%d", (CONFIG_IS_RIGHT_STICK ? 2 : 0) + side);
+          ESP_LOGI("E", "%d", STICK_BASE + side);
 
           rotation_status = ROTATION_IDLE;
           rotation_offset = 0.0f;
@@ -141,6 +149,6 @@ void app_main() {
         break;
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_LOOP_PERIOD_MS));
   }
 }
