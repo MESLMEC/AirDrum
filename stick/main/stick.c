@@ -4,6 +4,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <sdkconfig.h>
+#include <esp_wifi.h>
+#include <esp_netif.h>
+#include <esp_mac.h>
+#include <esp_now.h>
+#include <nvs_flash.h>
 
 #if (CONFIG_I2C_SDA_GPIO < 0) || (CONFIG_I2C_SCL_GPIO < 0)
 #error                                                                         \
@@ -22,6 +27,68 @@
 #define MPU6050_GYRO_CFG_REG 0x1b
 // #define MPU6050_AXEL_CFG_REG 0x1c
 #define MPU_DATA_START_ADDR 0x3b
+
+#define ESPNOW_CHANNEL 1  // make kconfig accessible later
+
+static uint8_t stick_mac[ESP_NOW_ETH_ALEN] = {0x78, 0x1c, 0x3c, 0xa4, 0xa3, 0xdc}
+
+/* initialize wifi, this comes before init esp_now*/
+static void wifi_init(void) {
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK( esp_wifi_init(&cfg) );
+    ESP_ERROR_CHECK( esp_wifi_set_storage(WIFI_STORAGE_RAM) );
+    ESP_ERROR_CHECK( esp_wifi_set_mode(ESPNOW_WIFI_MODE) );
+    ESP_ERROR_CHECK( esp_wifi_start());
+    ESP_ERROR_CHECK( esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
+
+}
+
+static void send_beat(void) {
+  esp_now_send_info_t packet;
+  packet.ifidx = WIFI_IF_STA;
+  packet.des_addr = stick_mac[ESP_NOW_ETH_ALEN];
+  packet.data = herecomesdata;
+  packet.data_len = 1;
+  packet.rate = WIFI_PHY_RATE_2M_L;
+  
+  if (packet.tx_status == WIFI_SEND_FAIL) {
+    ESP_LOGI(TAG,"Failed data transmission");
+  }
+
+
+  esp_now_send()
+
+}
+
+static void protocol_init(void) {
+
+  ESP_ERROR_CHECK(esp_now_init());
+  
+  // register send cb
+  ESP_ERROR_CHECK(esp_now_register_send_cb(send_beat()));
+
+  // set peer config rate , add peer
+  esp_now_rate_config_t proto_rate;
+  proto_rate.phymode = WIFI_PHY_MODE_11G;
+  proto_rate.ersu = false;
+  proto_rate.dcm = false;
+  proto_rate.rate = WIFI_PHY_RATE_2M_L;
+
+
+
+  // peer info
+  esp_now_peer_info_t peer;
+  peer.channel = ESPNOW_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+
+
+  
+
+}
+
 
 // Prepare ESP32-C3 to act as I2C master
 i2c_master_dev_handle_t dev_handle;
@@ -86,6 +153,18 @@ typedef enum {
 typedef enum { HIT_IDLE = 0, DOWN_SWING } HIT_STATUS;
 
 void app_main() {
+  // NVS init
+  esp_err_t ret = nvs_flash_init();
+  if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+      ESP_ERROR_CHECK( nvs_flash_erase() );
+      ret = nvs_flash_init();
+    }
+  ESP_ERROR_CHECK( ret );
+
+  wifi_init();
+
+  protocol_init();
+
   esp_i2c_master_init();
   mpu6050_init();
 
