@@ -30,36 +30,49 @@
 
 #define ESPNOW_CHANNEL 1  // make kconfig accessible later
 
-static uint8_t stick_mac[ESP_NOW_ETH_ALEN] = {0x78, 0x1c, 0x3c, 0xa4, 0xa3, 0xdc}
+static uint8_t base_mac[ESP_NOW_ETH_ALEN] = {0x78, 0x1c, 0x3c, 0xa4, 0xa3, 0xdc};
+
+static void espnow_send_cb(const esp_now_send_info_t *info,
+                           esp_now_send_status_t status);
+
+
+static void send_beat(uint8_t hit_idx);
+
+static uint8_t hit_idx = 0;
 
 /* initialize wifi, this comes before init esp_now*/
-static void wifi_init(void) {
+static void wifidelity_init(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK( esp_wifi_init(&cfg) );
     ESP_ERROR_CHECK( esp_wifi_set_storage(WIFI_STORAGE_RAM) );
-    ESP_ERROR_CHECK( esp_wifi_set_mode(ESPNOW_WIFI_MODE) );
+    ESP_ERROR_CHECK( esp_wifi_set_mode(WIFI_MODE_STA) );
     ESP_ERROR_CHECK( esp_wifi_start());
     ESP_ERROR_CHECK( esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
 
 }
 
-static void send_beat(void) {
-  esp_now_send_info_t packet;
-  packet.ifidx = WIFI_IF_STA;
-  packet.des_addr = stick_mac[ESP_NOW_ETH_ALEN];
-  packet.data = herecomesdata;
-  packet.data_len = 1;
-  packet.rate = WIFI_PHY_RATE_2M_L;
-  
-  if (packet.tx_status == WIFI_SEND_FAIL) {
-    ESP_LOGI(TAG,"Failed data transmission");
+static void send_beat(uint8_t hit_idx) {
+  esp_err_t err = esp_now_send(base_mac, &hit_idx, sizeof(hit_idx));
+  if (err != ESP_OK) {
+    ESP_LOGW("P", "Failed to queue data transmission: %s", esp_err_to_name(err));
   }
+}
 
-
-  esp_now_send()
-
+static uint8_t s_send_retry = 0;
+static void espnow_send_cb(const esp_now_send_info_t *info,
+                           esp_now_send_status_t status) {
+  if (status == ESP_NOW_SEND_SUCCESS) {
+    s_send_retry = 0;
+  } else if (s_send_retry == 0) {
+    s_send_retry = 1;
+    ESP_LOGW("Error", "delivery failed, retrying");
+    send_beat(hit_idx);
+  } else {
+    s_send_retry = 0;
+    ESP_LOGW("Error", "delivery failed x2 -> dropped");
+  }
 }
 
 static void protocol_init(void) {
@@ -67,7 +80,17 @@ static void protocol_init(void) {
   ESP_ERROR_CHECK(esp_now_init());
   
   // register send cb
-  ESP_ERROR_CHECK(esp_now_register_send_cb(send_beat()));
+  ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
+
+  // peer info
+  esp_now_peer_info_t peer = {0};
+  peer.channel = ESPNOW_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  memcpy(peer.peer_addr,base_mac,6);
+
+  ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+
 
   // set peer config rate , add peer
   esp_now_rate_config_t proto_rate;
@@ -76,16 +99,7 @@ static void protocol_init(void) {
   proto_rate.dcm = false;
   proto_rate.rate = WIFI_PHY_RATE_2M_L;
 
-
-
-  // peer info
-  esp_now_peer_info_t peer;
-  peer.channel = ESPNOW_CHANNEL;
-  peer.ifidx = WIFI_IF_STA;
-  peer.encrypt = false;
-
-
-  
+  ESP_ERROR_CHECK(esp_now_set_peer_rate_config(peer.peer_addr,&proto_rate));
 
 }
 
@@ -161,7 +175,7 @@ void app_main() {
     }
   ESP_ERROR_CHECK( ret );
 
-  wifi_init();
+  wifidelity_init();
 
   protocol_init();
 
@@ -219,8 +233,9 @@ void app_main() {
             side = 1; // swung right
           else if (rotation_offset < -(float)CONFIG_SIDE_THRESHOLD_DEG)
             side = 0; // swung left
-          ESP_LOGI("E", "%d", STICK_BASE + side);
-
+          uint8_t hit_idx = STICK_BASE + side;
+          ESP_LOGI("E", "%d", hit_idx);
+          send_beat(hit_idx);
           rotation_status = ROTATION_IDLE;
           rotation_offset = 0.0f;
           hit_status = HIT_IDLE;
