@@ -233,7 +233,7 @@ void app_main() {
             side = 1; // swung right
           else if (rotation_offset < -(float)CONFIG_SIDE_THRESHOLD_DEG)
             side = 0; // swung left
-          uint8_t hit_idx = STICK_BASE + side;
+          hit_idx = STICK_BASE + side;
           ESP_LOGI("E", "%d", hit_idx);
           send_beat(hit_idx);
           rotation_status = ROTATION_IDLE;
