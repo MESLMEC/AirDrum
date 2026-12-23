@@ -49,6 +49,7 @@ static void wifidelity_init(void) {
     ESP_ERROR_CHECK( esp_wifi_start());
     ESP_ERROR_CHECK( esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
 
+    protocol_init();
 }
 
 static void send_beat(uint8_t hit_idx) {
@@ -74,9 +75,8 @@ static void espnow_send_cb(const esp_now_send_info_t *info,
 }
 
 static void protocol_init(void) {
-
   ESP_ERROR_CHECK(esp_now_init());
-  
+
   // register send cb
   ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
 
@@ -89,7 +89,6 @@ static void protocol_init(void) {
 
   ESP_ERROR_CHECK(esp_now_add_peer(&peer));
 
-
   // set peer config rate , add peer
   esp_now_rate_config_t proto_rate;
   proto_rate.phymode = WIFI_PHY_MODE_11G;
@@ -98,7 +97,6 @@ static void protocol_init(void) {
   proto_rate.rate = WIFI_PHY_RATE_2M_L;
 
   ESP_ERROR_CHECK(esp_now_set_peer_rate_config(peer.peer_addr,&proto_rate));
-
 }
 
 
@@ -174,8 +172,6 @@ void app_main() {
   ESP_ERROR_CHECK( ret );
 
   wifidelity_init();
-
-  protocol_init();
 
   esp_i2c_master_init();
   mpu6050_init();
