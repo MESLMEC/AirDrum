@@ -39,7 +39,7 @@ static void send_beat(uint8_t hit_idx);
 static uint8_t hit_idx = 0;
 
 /* initialize wifi, this comes before init esp_now*/
-static void wifidelity_init(void) {
+static void wifi_espnow_init(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -171,7 +171,7 @@ void app_main() {
       ESP_ERROR_CHECK(nvs_flash_init());
     }
 
-  wifidelity_init();
+  wifi_espnow_init();
 
   esp_i2c_master_init();
   mpu6050_init();
