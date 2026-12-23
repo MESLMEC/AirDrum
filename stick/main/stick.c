@@ -5,8 +5,6 @@
 #include <freertos/task.h>
 #include <sdkconfig.h>
 #include <esp_wifi.h>
-#include <esp_netif.h>
-#include <esp_mac.h>
 #include <esp_now.h>
 #include <nvs_flash.h>
 

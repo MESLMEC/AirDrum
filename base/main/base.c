@@ -1,7 +1,5 @@
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 #include <driver/i2s_std.h>
 #include <esp_err.h>
@@ -28,13 +26,10 @@ static void wifidelity_init() {
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   ESP_ERROR_CHECK(esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
-
 }
 
 static void proto_init(){
-
   ESP_ERROR_CHECK(esp_now_init());
-
   ESP_ERROR_CHECK(esp_now_register_recv_cb(espnow_recv_cb));
 }
 
@@ -54,7 +49,6 @@ static void espnow_recv_cb(const esp_now_recv_info_t *info, const uint8_t *data,
 
 void app_main(void)
 {
-
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
       err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
