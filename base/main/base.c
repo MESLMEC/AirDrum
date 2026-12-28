@@ -9,6 +9,12 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <nvs_flash.h>
+#include <sys/_types.h>
+
+#include "crash.h"
+#include "hat.h"
+#include "kick.h"
+#include "snare.h"
 
 #define ESPNOW_CHANNEL 1
 
@@ -82,6 +88,48 @@ static void i2s_dac_init(void) {
            I2S_BCK_GPIO, I2S_WS_GPIO, I2S_DOUT_GPIO);
 }
 
+typedef struct {
+  const unsigned char *ptr;
+  unsigned int len;
+} sound_t;
+
+static const sound_t sounds[4] = {
+    [0] = {hat, hat_len},
+    [1] = {snare, snare_len},
+    [2] = {kick, kick_len},
+    [3] = {crash, crash_len},
+};
+
+static void play_task(void *arg) {
+  (void)arg;
+
+  for (;;) {
+    uint8_t id;
+    if (xQueueReceive(hit_queue, &id, portMAX_DELAY) != pdTRUE)
+      continue;
+
+    const sound_t *s = &sounds[id];
+    int16_t buf[AUDIO_FRAMES * 2];
+
+    unsigned int offset = 0;
+    while ((offset + 1) < s->len) {
+      unsigned int frames = (s->len - offset) / 2;
+      if (frames > AUDIO_FRAMES)
+        frames = AUDIO_FRAMES;
+      for (unsigned int i = 0; i < frames; i++) {
+        unsigned int pos = offset + (i * 2);
+        int16_t sample = (int16_t)(((s->ptr[pos + 1]) << 8) | (s->ptr[pos]));
+        buf[(i * 2)] = sample;
+        buf[((i * 2) + 1)] = sample;
+      }
+      size_t written = 0;
+      i2s_channel_write(tx, buf, (frames * 2 * sizeof(int16_t)), &written,
+                        portMAX_DELAY);
+      offset += (frames * 2);
+    }
+  }
+}
+
 void app_main(void) {
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
@@ -92,4 +140,5 @@ void app_main(void) {
 
   wifi_espnow_init();
   i2s_dac_init();
+  xTaskCreatePinnedToCore(play_task, "play", 4096, NULL, 10, NULL, 1);
 }
