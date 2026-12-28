@@ -12,6 +12,7 @@
 #include <sys/_types.h>
 
 #include "crash.h"
+#include "freertos/projdefs.h"
 #include "hat.h"
 #include "kick.h"
 #include "snare.h"
@@ -23,6 +24,7 @@
 #define I2S_DOUT_GPIO 22
 
 #define AUDIO_FRAMES 64
+#define MIX_GAIN 230
 
 static const char *TAG = "drm";
 
@@ -91,41 +93,58 @@ static void i2s_dac_init(void) {
 typedef struct {
   const unsigned char *ptr;
   unsigned int len;
+  bool active;
+  unsigned int pos;
 } sound_t;
 
-static const sound_t sounds[4] = {
-    [0] = {hat, hat_len},
-    [1] = {snare, snare_len},
-    [2] = {kick, kick_len},
-    [3] = {crash, crash_len},
+static sound_t sounds[4] = {
+    [0] = {hat, hat_len, false, 0},
+    [1] = {snare, snare_len, false, 0},
+    [2] = {kick, kick_len, false, 0},
+    [3] = {crash, crash_len, false, 0},
 };
 
-static void play_task(void *arg) {
+static void hit_task(void *arg) {
   (void)arg;
 
   for (;;) {
     uint8_t id;
-    if (xQueueReceive(hit_queue, &id, portMAX_DELAY) != pdTRUE)
-      continue;
+    while (xQueueReceive(hit_queue, &id, 0) == pdTRUE) {
+      sounds[id].pos = 0;
+      sounds[id].active = true;
+    }
 
-    const sound_t *s = &sounds[id];
     int16_t buf[AUDIO_FRAMES * 2];
+    for (int f = 0; f < AUDIO_FRAMES; f++) {
+      int32_t acc = 0;
+      for (int i = 0; i < 4; i++) {
+        if (!sounds[i].active)
+          continue;
+        if (sounds[i].pos + 1 >= sounds[i].len) {
+          sounds[i].active = false;
+          sounds[i].pos = 0;
+          continue;
+        }
 
-    unsigned int offset = 0;
-    while ((offset + 1) < s->len) {
-      unsigned int frames = (s->len - offset) / 2;
-      if (frames > AUDIO_FRAMES)
-        frames = AUDIO_FRAMES;
-      for (unsigned int i = 0; i < frames; i++) {
-        unsigned int pos = offset + (i * 2);
-        int16_t sample = (int16_t)(((s->ptr[pos + 1]) << 8) | (s->ptr[pos]));
-        buf[(i * 2)] = sample;
-        buf[((i * 2) + 1)] = sample;
+        unsigned int p = sounds[i].pos;
+        int16_t sample = (int16_t)(((uint16_t)sounds[i].ptr[p + 1] << 8) |
+                                   (uint16_t)sounds[i].ptr[p]);
+        acc += (sample * MIX_GAIN) / 256;
+        sounds[i].pos += 2;
       }
-      size_t written = 0;
-      i2s_channel_write(tx, buf, (frames * 2 * sizeof(int16_t)), &written,
-                        portMAX_DELAY);
-      offset += (frames * 2);
+      if (acc > INT16_MAX)
+        acc = INT16_MAX;
+      if (acc < INT16_MIN)
+        acc = INT16_MIN;
+
+      buf[f * 2] = (int16_t)acc;
+      buf[f * 2 + 1] = (int16_t)acc;
+    }
+    size_t written = 0;
+    esp_err_t err =
+        i2s_channel_write(tx, buf, sizeof(buf), &written, portMAX_DELAY);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "i2s write: %s", esp_err_to_name(err));
     }
   }
 }
@@ -140,5 +159,7 @@ void app_main(void) {
 
   wifi_espnow_init();
   i2s_dac_init();
-  xTaskCreatePinnedToCore(play_task, "play", 4096, NULL, 10, NULL, 1);
+  if (xTaskCreatePinnedToCore(hit_task, "play", 4096, NULL, 10, NULL, 1) !=
+      pdPASS)
+    ESP_LOGE(TAG, "play task creation failed");
 }
