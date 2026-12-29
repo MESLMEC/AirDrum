@@ -9,10 +9,10 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <nvs_flash.h>
+#include <string.h>
 #include <sys/_types.h>
 
 #include "crash.h"
-#include "freertos/projdefs.h"
 #include "hat.h"
 #include "kick.h"
 #include "snare.h"
@@ -95,42 +95,56 @@ typedef struct {
   unsigned int len;
   bool active;
   unsigned int pos;
+  uint32_t seq;
 } sound_t;
 
 static sound_t sounds[4] = {
-    [0] = {hat, hat_len, false, 0},
-    [1] = {snare, snare_len, false, 0},
-    [2] = {kick, kick_len, false, 0},
-    [3] = {crash, crash_len, false, 0},
+    [0] = {hat, hat_len, false, 0, 0},
+    [1] = {snare, snare_len, false, 0, 0},
+    [2] = {kick, kick_len, false, 0, 0},
+    [3] = {crash, crash_len, false, 0, 0},
 };
+static portMUX_TYPE sounds_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void hit_task(void *arg) {
   (void)arg;
 
-  for (;;) {
+  while (1) {
     uint8_t id;
-    while (xQueueReceive(hit_queue, &id, 0) == pdTRUE) {
+    if (xQueueReceive(hit_queue, &id, portMAX_DELAY) == pdTRUE) {
+      portENTER_CRITICAL(&sounds_mux);
       sounds[id].pos = 0;
       sounds[id].active = true;
+      sounds[id].seq++;
+      portEXIT_CRITICAL(&sounds_mux);
     }
+  }
+}
 
+void speaker_task(void *args) {
+  while (1) {
     int16_t buf[AUDIO_FRAMES * 2];
+    sound_t voices[4];
+    portENTER_CRITICAL(&sounds_mux);
+    memcpy(voices, sounds, sizeof(voices));
+    portEXIT_CRITICAL(&sounds_mux);
     for (int f = 0; f < AUDIO_FRAMES; f++) {
       int32_t acc = 0;
       for (int i = 0; i < 4; i++) {
-        if (!sounds[i].active)
+        if (!voices[i].active) {
           continue;
-        if (sounds[i].pos + 1 >= sounds[i].len) {
-          sounds[i].active = false;
-          sounds[i].pos = 0;
+        }
+        if (voices[i].pos + 1 >= voices[i].len) {
+          voices[i].active = false;
+          voices[i].pos = 0;
           continue;
         }
 
-        unsigned int p = sounds[i].pos;
-        int16_t sample = (int16_t)(((uint16_t)sounds[i].ptr[p + 1] << 8) |
-                                   (uint16_t)sounds[i].ptr[p]);
+        unsigned int p = voices[i].pos;
+        int16_t sample = (int16_t)(((uint16_t)voices[i].ptr[p + 1] << 8) |
+                                   (uint16_t)voices[i].ptr[p]);
         acc += (sample * MIX_GAIN) / 256;
-        sounds[i].pos += 2;
+        voices[i].pos += 2;
       }
       if (acc > INT16_MAX)
         acc = INT16_MAX;
@@ -140,6 +154,15 @@ static void hit_task(void *arg) {
       buf[f * 2] = (int16_t)acc;
       buf[f * 2 + 1] = (int16_t)acc;
     }
+
+    portENTER_CRITICAL(&sounds_mux);
+    for (int i = 0; i < 4; i++) {
+      if (sounds[i].seq == voices[i].seq) {
+        sounds[i].pos = voices[i].pos;
+        sounds[i].active = voices[i].active;
+      }
+    }
+    portEXIT_CRITICAL(&sounds_mux);
     size_t written = 0;
     esp_err_t err =
         i2s_channel_write(tx, buf, sizeof(buf), &written, portMAX_DELAY);
@@ -162,4 +185,7 @@ void app_main(void) {
   if (xTaskCreatePinnedToCore(hit_task, "play", 4096, NULL, 10, NULL, 1) !=
       pdPASS)
     ESP_LOGE(TAG, "play task creation failed");
+  if (xTaskCreatePinnedToCore(speaker_task, "speaker", 4096, NULL, 10, NULL,
+                              1) != pdPASS)
+    ESP_LOGE(TAG, "speaker task creation failed");
 }
