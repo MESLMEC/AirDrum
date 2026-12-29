@@ -1,22 +1,15 @@
-#include <stdbool.h>
-#include <stdint.h>
-
-#include <driver/i2s_std.h>
-#include <esp_err.h>
-#include <esp_event.h>
-#include <esp_log.h>
-#include <esp_netif.h>
-#include <esp_now.h>
-#include <esp_wifi.h>
-#include <nvs_flash.h>
-#include <string.h>
-#include <sys/_types.h>
-
 #include "crash.h"
+#include "driver/i2s_std.h"
+#include "esp_log.h"
+#include "esp_now.h"
+#include "esp_wifi.h"
 #include "hat.h"
 #include "kick.h"
+#include "nvs_flash.h"
 #include "snare.h"
-
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <stdint.h>
 #define ESPNOW_CHANNEL 1
 
 #define I2S_BCK_GPIO 26
@@ -185,7 +178,7 @@ void app_main(void) {
   if (xTaskCreatePinnedToCore(hit_task, "play", 4096, NULL, 10, NULL, 1) !=
       pdPASS)
     ESP_LOGE(TAG, "play task creation failed");
-  if (xTaskCreatePinnedToCore(speaker_task, "speaker", 4096, NULL, 10, NULL,
+  if (xTaskCreatePinnedToCore(speaker_task, "speaker", 4096, NULL, 15, NULL,
                               1) != pdPASS)
     ESP_LOGE(TAG, "speaker task creation failed");
 }
