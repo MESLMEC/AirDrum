@@ -1,12 +1,12 @@
 #include <driver/i2c_master.h>
 #include <esp_log.h>
+#include <esp_now.h>
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <sdkconfig.h>
-#include <esp_wifi.h>
-#include <esp_now.h>
 #include <nvs_flash.h>
+#include <sdkconfig.h>
 
 #if (CONFIG_I2C_SDA_GPIO < 0) || (CONFIG_I2C_SCL_GPIO < 0)
 #error                                                                         \
@@ -26,37 +26,63 @@
 // #define MPU6050_AXEL_CFG_REG 0x1c
 #define MPU_DATA_START_ADDR 0x3b
 
-#define ESPNOW_CHANNEL 1  // make kconfig accessible later
+#define ESPNOW_CHANNEL 1 // make kconfig accessible later
 
-static uint8_t base_mac[ESP_NOW_ETH_ALEN] = {0x78, 0x1c, 0x3c, 0xa4, 0xa3, 0xdc};
+static uint8_t base_mac[ESP_NOW_ETH_ALEN] = {0x78, 0x1c, 0x3c,
+                                             0xa4, 0xa3, 0xdc};
 
 static void espnow_send_cb(const esp_now_send_info_t *info,
                            esp_now_send_status_t status);
-
 
 static void send_beat(uint8_t hit_idx);
 
 static uint8_t hit_idx = 0;
 
+static void protocol_init(void) {
+  ESP_ERROR_CHECK(esp_now_init());
+
+  // register send cb
+  ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
+
+  // peer info
+  esp_now_peer_info_t peer = {0};
+  peer.channel = ESPNOW_CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  memcpy(peer.peer_addr, base_mac, 6);
+
+  ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+
+  // set peer config rate , add peer
+  esp_now_rate_config_t proto_rate;
+  proto_rate.phymode = WIFI_PHY_MODE_11G;
+  proto_rate.ersu = false;
+  proto_rate.dcm = false;
+  proto_rate.rate = WIFI_PHY_RATE_2M_L;
+
+  ESP_ERROR_CHECK(esp_now_set_peer_rate_config(peer.peer_addr, &proto_rate));
+}
+
 /* initialize wifi, this comes before init esp_now*/
 static void wifi_espnow_init(void) {
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK( esp_wifi_init(&cfg) );
-    ESP_ERROR_CHECK( esp_wifi_set_storage(WIFI_STORAGE_RAM) );
-    ESP_ERROR_CHECK( esp_wifi_set_mode(WIFI_MODE_STA) );
-    ESP_ERROR_CHECK( esp_wifi_start());
-    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE)); /* must not doze */
-    ESP_ERROR_CHECK( esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
+  ESP_ERROR_CHECK(esp_netif_init());
+  ESP_ERROR_CHECK(esp_event_loop_create_default());
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+  ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+  ESP_ERROR_CHECK(esp_wifi_start());
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE)); /* must not doze */
+  ESP_ERROR_CHECK(esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
 
-    protocol_init();
+  protocol_init();
 }
 
 static void send_beat(uint8_t hit_idx) {
   esp_err_t err = esp_now_send(base_mac, &hit_idx, sizeof(hit_idx));
   if (err != ESP_OK) {
-    ESP_LOGW("P", "Failed to queue data transmission: %s", esp_err_to_name(err));
+    ESP_LOGW("P", "Failed to queue data transmission: %s",
+             esp_err_to_name(err));
   }
 }
 
@@ -74,32 +100,6 @@ static void espnow_send_cb(const esp_now_send_info_t *info,
     ESP_LOGW("Error", "delivery failed x2 -> dropped");
   }
 }
-
-static void protocol_init(void) {
-  ESP_ERROR_CHECK(esp_now_init());
-
-  // register send cb
-  ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
-
-  // peer info
-  esp_now_peer_info_t peer = {0};
-  peer.channel = ESPNOW_CHANNEL;
-  peer.ifidx = WIFI_IF_STA;
-  peer.encrypt = false;
-  memcpy(peer.peer_addr,base_mac,6);
-
-  ESP_ERROR_CHECK(esp_now_add_peer(&peer));
-
-  // set peer config rate , add peer
-  esp_now_rate_config_t proto_rate;
-  proto_rate.phymode = WIFI_PHY_MODE_11G;
-  proto_rate.ersu = false;
-  proto_rate.dcm = false;
-  proto_rate.rate = WIFI_PHY_RATE_2M_L;
-
-  ESP_ERROR_CHECK(esp_now_set_peer_rate_config(peer.peer_addr,&proto_rate));
-}
-
 
 // Prepare ESP32-C3 to act as I2C master
 i2c_master_dev_handle_t dev_handle;
@@ -166,10 +166,11 @@ typedef enum { HIT_IDLE = 0, DOWN_SWING } HIT_STATUS;
 void app_main() {
   // NVS init
   esp_err_t ret = nvs_flash_init();
-  if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-      ESP_ERROR_CHECK( nvs_flash_erase() );
-      ESP_ERROR_CHECK(nvs_flash_init());
-    }
+  if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
+      ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    ESP_ERROR_CHECK(nvs_flash_init());
+  }
 
   wifi_espnow_init();
 
